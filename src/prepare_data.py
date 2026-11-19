@@ -4,7 +4,15 @@ import pandas as pd
 import joblib
 from sklearn.preprocessing import OneHotEncoder
 
-DATA_DIR = Path("data/processed")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_DIR / "data" / "processed"
+
+INPUT_PATH = DATA_DIR / "matches_with_features.csv"
+OUTPUT_PATH = DATA_DIR / "training_model.csv"
+ENCODER_PATH = DATA_DIR / "team_encoder.joblib"
+
+CURRENT_SEASON_WEIGHT = 1.0
+COMPLETED_SEASONS = 7
 
 
 FEATURE_COLUMNS = [
@@ -59,87 +67,110 @@ FEATURE_COLUMNS = [
 
 
 def prepare_data():
-    """Prepare training, validation, and test data."""
+    """Prepare the production training dataset."""
 
-    train_data = pd.read_csv(DATA_DIR / "train.csv")
-    validation_data = pd.read_csv(DATA_DIR / "validation.csv")
-    test_data = pd.read_csv(DATA_DIR / "test.csv")
+    data = pd.read_csv(INPUT_PATH)
+    data["Date"] = pd.to_datetime(data["Date"])
 
-    datasets = [train_data, validation_data, test_data]
+    # Identify each Premier League season.
+    data["Season"] = data["Date"].dt.year - (data["Date"].dt.month < 8)
 
-    # Create comparative features
-    for data in datasets:
-        data["PointsDiff"] = (
-            data["HomeAvgPoints"] - data["AwayAvgPoints"]
-        )
+    # Identify the current season.
+    current_season = data["Season"].max()
 
-        data["ShotsOnTargetDiff"] = (
-            data["HomeAvgShotsOnTarget"] - data["AwayAvgShotsOnTarget"]
-        )
+    # Select the seven most recent completed seasons.
+    completed_seasons = sorted(
+        data.loc[data["Season"] < current_season, "Season"].unique()
+    )
 
-    # Separate numerical and categorical features
-    X_train_numeric = train_data[FEATURE_COLUMNS].fillna(0)
-    X_validation_numeric = validation_data[FEATURE_COLUMNS].fillna(0)
-    X_test_numeric = test_data[FEATURE_COLUMNS].fillna(0)
+    selected_seasons = completed_seasons[-COMPLETED_SEASONS:]
 
-    X_train_teams = train_data[["HomeTeam", "AwayTeam"]]
-    X_validation_teams = validation_data[["HomeTeam", "AwayTeam"]]
-    X_test_teams = test_data[["HomeTeam", "AwayTeam"]]
+    # Include the current season.
+    selected_seasons = list(selected_seasons) + [current_season]
 
-    # Fit the encoder using training data only
+    data = data[data["Season"].isin(selected_seasons)].copy()
+    data = data.sort_values("Date").reset_index(drop=True)
+
+    print(f"Training seasons: {selected_seasons}")
+    print(f"Current season: {current_season}")
+
+    # Create comparative features.
+    data["PointsDiff"] = (
+        data["HomeAvgPoints"] - data["AwayAvgPoints"]
+    )
+
+    data["ShotsOnTargetDiff"] = (
+        data["HomeAvgShotsOnTarget"]
+        - data["AwayAvgShotsOnTarget"]
+    )
+
+    # Separate numerical and team features.
+    X_numeric = data[FEATURE_COLUMNS].fillna(0)
+
+    X_teams = data[["HomeTeam", "AwayTeam"]]
+
+    # Fit the encoder using the selected training data.
     encoder = OneHotEncoder(
         handle_unknown="ignore",
         sparse_output=False
     )
 
-    X_train_encoded = encoder.fit_transform(X_train_teams)
-    X_validation_encoded = encoder.transform(X_validation_teams)
-    X_test_encoded = encoder.transform(X_test_teams)
+    X_encoded = encoder.fit_transform(X_teams)
 
-    # Save the fitted encoder for future predictions
-    joblib.dump(encoder, DATA_DIR / "team_encoder.joblib")
+    joblib.dump(encoder, ENCODER_PATH)
 
-    # Get encoded feature names
+    # Get encoded feature names.
     encoded_columns = encoder.get_feature_names_out(
         ["HomeTeam", "AwayTeam"]
     )
 
-    # Combine numerical and encoded team features
-    def combine_features(numeric, encoded):
-        return pd.concat([
-            numeric.reset_index(drop=True),
-            pd.DataFrame(encoded, columns=encoded_columns)
-        ], axis=1)
+    # Combine numerical and encoded features.
+    X = pd.concat([
+        X_numeric.reset_index(drop=True),
+        pd.DataFrame(X_encoded, columns=encoded_columns)
+    ], axis=1)
 
-    X_train = combine_features(X_train_numeric, X_train_encoded)
-    X_validation = combine_features(
-        X_validation_numeric, X_validation_encoded
-    )
-    X_test = combine_features(X_test_numeric, X_test_encoded)
+    # Create target labels.
+    y = data["FTR"].map({
+        "H": 0,
+        "D": 1,
+        "A": 2
+    })
 
-    # Create target labels
-    y_train = train_data["FTR"].map({"H": 0, "D": 1, "A": 2})
-    y_validation = validation_data["FTR"].map({"H": 0, "D": 1, "A": 2})
-    y_test = test_data["FTR"].map({"H": 0, "D": 1, "A": 2})
+    if y.isna().any():
+        raise ValueError("Unexpected match result found in FTR.")
 
-    # Save prepared datasets
-    X_train.assign(Target=y_train.reset_index(drop=True)).to_csv(
-        DATA_DIR / "train_split_model.csv", index=False
-    )
-
-    X_validation.assign(Target=y_validation.reset_index(drop=True)).to_csv(
-        DATA_DIR / "validation_model.csv", index=False
+    # Assign sample weights.
+    sample_weights = pd.Series(
+        1.0,
+        index=data.index
     )
 
-    X_test.assign(Target=y_test.reset_index(drop=True)).to_csv(
-        DATA_DIR / "test_model.csv", index=False
+    sample_weights.loc[
+        data["Season"] == current_season
+    ] = CURRENT_SEASON_WEIGHT
+
+    # Save the prepared training dataset.
+    training_data = X.copy()
+    training_data["Target"] = y.reset_index(drop=True)
+    training_data["SampleWeight"] = (
+        sample_weights.reset_index(drop=True)
     )
 
-    print("Data preparation completed!")
-    print(f"Training rows: {len(X_train)}")
-    print(f"Validation rows: {len(X_validation)}")
-    print(f"Test rows: {len(X_test)}")
-    print(f"Total model features: {X_train.shape[1]}")
+    training_data.to_csv(OUTPUT_PATH, index=False)
+
+    print("\nData preparation completed!")
+    print(f"Training matches: {len(data)}")
+    print(f"Model features: {X.shape[1]}")
+    print(f"Current-season matches: "
+          f"{(data['Season'] == current_season).sum()}")
+    print(f"Current-season weight: {CURRENT_SEASON_WEIGHT}")
+
+    print("\nTraining matches by season:")
+    print(data.groupby("Season").size().to_string())
+
+    print(f"\nSaved training data to: {OUTPUT_PATH}")
+    print(f"Saved team encoder to: {ENCODER_PATH}")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,10 @@
 from pathlib import Path
 import pandas as pd
 
-DATA_PATH = Path("data/processed/all_matches.csv")
-OUTPUT_PATH = Path("data/processed/matches_with_features.csv")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+DATA_PATH = PROJECT_DIR / "data" / "processed" / "all_matches.csv"
+OUTPUT_PATH = PROJECT_DIR / "data" / "processed" / "matches_with_features.csv"
 
 STATS = ["GoalsScored", "GoalsConceded", "Shots", "ShotsOnTarget", "Points"]
 
@@ -11,7 +13,7 @@ VENUE_STATS = ["Points", "GoalsScored", "GoalsConceded"]
 
 
 def load_matches():
-    """Load and prepare historical match data."""
+    """Load and prepare match data."""
     data = pd.read_csv(DATA_PATH)
     data["Date"] = pd.to_datetime(data["Date"])
     data = data.sort_values("Date").reset_index(drop=True)
@@ -48,6 +50,10 @@ def calculate_team_features(data):
     })
 
     team_matches = pd.concat([home, away], ignore_index=True)
+    team_matches["Season"] = (
+        team_matches["Date"].dt.year
+        - (team_matches["Date"].dt.month < 8)
+    )
     team_matches = team_matches.sort_values(["Team", "Date", "MatchID"])
 
     # Calculate venue-specific averages from previous matches.
@@ -59,11 +65,6 @@ def calculate_team_features(data):
             )
         )
 
-    # Identify the starting year of each Premier League season.
-    team_matches["Season"] = (
-        team_matches["Date"].dt.year
-        - (team_matches["Date"].dt.month < 7).astype(int)
-    )
 
     for stat in STATS:
         # Calculate averages from the previous five matches.
@@ -111,7 +112,7 @@ def calculate_team_features(data):
 
 
 def build_features():
-    """Build the final dataset with historical home and away statistics."""
+    """Build the dataset with historical home and away statistics."""
 
     data = load_matches()
     team_features = calculate_team_features(data)
@@ -160,6 +161,17 @@ def build_features():
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     data.to_csv(OUTPUT_PATH, index=False)
+
+    print("Feature dataset created!")
+    print(f"Total matches: {len(data)}")
+    print(f"Total columns: {len(data.columns)}")
+    print(f"Output: {OUTPUT_PATH}")
+
+    print("\nMissing feature values:")
+    print(data.isna().sum().to_string())
+
+    print("\nLast five matches:")
+    print(data.tail())
 
 
 if __name__ == "__main__":
