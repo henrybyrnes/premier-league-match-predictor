@@ -1,0 +1,4 @@
+Deferred improvements list
+1. Season-reset rolling averages: Compare resetting 5- and 10-match averages each season against carrying them across seasons.
+2. Unused season averages: Review SeasonAvgShots and SeasonAvgShotsOnTarget, which are calculated but currently discarded.
+3. Consider removing 5 or 10 game rolling average, or having rolling averages based on venue

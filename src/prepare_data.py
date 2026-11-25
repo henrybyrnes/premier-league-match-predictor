@@ -57,12 +57,12 @@ FEATURE_COLUMNS = [
     "AwaySeasonMatchesPlayed",
 
     # Venue-specific averages
-    "HomeHomeAvgPoints",
-    "AwayAwayAvgPoints",
-    "HomeHomeAvgGoalsScored",
-    "HomeHomeAvgGoalsConceded",
-    "AwayAwayAvgGoalsScored",
-    "AwayAwayAvgGoalsConceded"
+    "HomeVenueAvgPoints",
+    "HomeVenueAvgGoalsScored",
+    "HomeVenueAvgGoalsConceded",
+    "AwayVenueAvgPoints",
+    "AwayVenueAvgGoalsScored",
+    "AwayVenueAvgGoalsConceded"
 ]
 
 

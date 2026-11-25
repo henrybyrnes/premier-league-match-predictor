@@ -4,7 +4,7 @@ import pandas as pd
 from sklearn.preprocessing import OneHotEncoder
 
 from prepare_data import FEATURE_COLUMNS
-from train_model import train_model, evaluate_model
+from train_model import train_model #evaluate_model
 
 import numpy as np
 
@@ -94,10 +94,10 @@ def main():
     y_test = test_data["FTR"].map({"H": 0, "D": 1, "A": 2})
 
     # Train and evaluate using your existing functions.
-    model = train_model(X_train, y_train)
+    #model = train_model(X_train, y_train)
 
     print("\nFinal Test Results:")
-    evaluate_model(model, X_test, y_test)
+    #evaluate_model(model, X_test, y_test)
 
 
 if __name__ == "__main__":
