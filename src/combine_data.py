@@ -1,15 +1,36 @@
 
+"""
+Combine historical and current Premier League match results
+into a standardized, chronologically ordered dataset.
+
+Input:
+    - Historical season CSVs from data/raw/historic/
+    - Current-season results from data/raw/current/
+
+Output:
+    - Combined match dataset at data/processed/all_matches.csv
+"""
+
 from pathlib import Path
+
 import pandas as pd
 
+
+# Project directories
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 HISTORIC_DIR = PROJECT_DIR / "data" / "raw" / "historic"
 CURRENT_DIR = PROJECT_DIR / "data" / "raw" / "current"
 OUTPUT_DIR = PROJECT_DIR / "data" / "processed"
 
-# Columns we want to retain
-columns = [
+
+# Input and output filenames
+CURRENT_RESULTS_FILE = "currentresults.csv"
+OUTPUT_FILENAME = "all_matches.csv"
+
+
+# Columns required from each results CSV.
+REQUIRED_COLUMNS = [
     "Date",
     "HomeTeam",
     "AwayTeam",
@@ -22,63 +43,101 @@ columns = [
     "AST"
 ]
 
+# Columns required for a match to be considered completed.
+REQUIRED_RESULT_COLUMNS = [
+    "HomeTeam",
+    "AwayTeam",
+    "FTHG",
+    "FTAG",
+    "FTR"
+]
+
+# Columns used to identify duplicate matches.
+DUPLICATE_CHECK_COLUMNS = [
+    "Date",
+    "HomeTeam",
+    "AwayTeam"
+]
+
 
 def load_matches(file: Path) -> pd.DataFrame:
-    """Load a results CSV and retain the required match columns."""
+    """
+    Load and standardize a match results CSV.
+
+    Validates required columns, retains relevant match statistics,
+    converts dates, and removes incomplete match records.
+    """
     df = pd.read_csv(file)
 
-    missing_columns = [col for col in columns if col not in df.columns]
+    # Ensure the CSV contains all required columns.
+    missing_columns = [
+        col for col in REQUIRED_COLUMNS if col not in df.columns
+    ]
 
     if missing_columns:
         raise ValueError(
             f"{file.name} is missing columns: {missing_columns}"
         )
 
-    df = df[columns].copy()
+    # Retain only the columns used by the prediction pipeline.
+    df = df[REQUIRED_COLUMNS].copy()
 
+    # Convert dates to datetime objects for chronological sorting.
     df["Date"] = pd.to_datetime(
         df["Date"],
         dayfirst=True,
         errors="coerce"
     )
 
-    # Remove rows without actual match results
-    df = df.dropna(
-        subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR"]
-    )
+    # Remove rows without completed match results.
+    df = df.dropna(subset=REQUIRED_RESULT_COLUMNS)
+
+    # Invalid dates cannot be used reliably in chronological processing.
+    if df["Date"].isna().any():
+        raise ValueError(
+            f"{file.name} contains matches with invalid dates."
+        )
 
     return df
 
 
-# Load historical seasons, excluding the current results file
-files = sorted(HISTORIC_DIR.glob("*.csv"))
+# Load historical season results from the raw historic data directory.
+historic_files = sorted(HISTORIC_DIR.glob("*.csv"))
 
-if not files:
-    raise FileNotFoundError(f"No historical CSV files found in {HISTORIC_DIR}")
+if not historic_files:
+    raise FileNotFoundError(
+        f"No historical CSV files found in {HISTORIC_DIR}"
+    )
 
-matches = []
+# Standardize each historical season and collect the resulting DataFrames.
+match_dataframes = [
+    load_matches(file) for file in historic_files
+]
 
-for file in files:
-    matches.append(load_matches(file))
 
-# Load current-season results separately
-current_file = CURRENT_DIR / "currentresults.csv"
+# Load current-season results separately from the historical season files.
+current_file = CURRENT_DIR / CURRENT_RESULTS_FILE
 
 if not current_file.exists():
-    raise FileNotFoundError(f"Current results file not found: {current_file}")
+    raise FileNotFoundError(
+        f"Current results file not found: {current_file}"
+    )
 
+# Standardize current-season results and add them to the historical datasets.
 current_matches = load_matches(current_file)
-matches.append(current_matches)
+match_dataframes.append(current_matches)
 
-# Combine historical and current-season results
-data = pd.concat(matches, ignore_index=True)
 
-# Sort chronologically
-data = data.sort_values("Date").reset_index(drop=True)
+# Combine all seasons into a single dataset.
+all_matches = pd.concat(match_dataframes, ignore_index=True)
 
-# Check for duplicate matches
-duplicate_matches = data.duplicated(
-    subset=["Date", "HomeTeam", "AwayTeam"]
+# Sort matches chronologically for downstream feature engineering.
+all_matches = all_matches.sort_values("Date").reset_index(drop=True)
+
+
+# Identify duplicate matches using date and home/away team combinations.
+duplicate_matches = all_matches.duplicated(
+    subset=DUPLICATE_CHECK_COLUMNS
 )
 
 if duplicate_matches.any():
@@ -86,24 +145,30 @@ if duplicate_matches.any():
         f"Found {duplicate_matches.sum()} duplicate matches."
     )
 
-# Create output directory
+
+# Create the processed data directory if it does not already exist.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Save combined dataset
-data.to_csv(OUTPUT_DIR / "all_matches.csv", index=False)
+# Export the combined dataset for use in downstream feature engineering.
+output_file = OUTPUT_DIR / OUTPUT_FILENAME
+all_matches.to_csv(output_file, index=False)
 
-# Display summary
+
+# Display a summary of the combined dataset for basic validation.
 print("Combined dataset created!")
-print(f"Historical files loaded: {len(files)}")
+print(f"Historical files loaded: {len(historic_files)}")
 print(f"Current-season matches: {len(current_matches)}")
-print(f"Total matches: {len(data)}")
-print(f"Date range: {data['Date'].min()} to {data['Date'].max()}")
+print(f"Total matches: {len(all_matches)}")
+print(
+    f"Date range: {all_matches['Date'].min()} "
+    f"to {all_matches['Date'].max()}"
+)
 
 print("\nMissing values:")
-print(data.isna().sum())
+print(all_matches.isna().sum())
 
 print("\nFirst five matches:")
-print(data.head())
+print(all_matches.head())
 
 print("\nLast five matches:")
-print(data.tail())
+print(all_matches.tail())
