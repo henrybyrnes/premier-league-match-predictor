@@ -11,19 +11,22 @@ from xgboost import XGBClassifier
 from prepare_data import FEATURE_COLUMNS
 
 
+# Define project directories and data file locations.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+
 DATA_DIR = PROJECT_DIR / "data" / "processed"
 RAW_CURRENT_DIR = PROJECT_DIR / "data" / "raw" / "current"
+OUTPUT_DIR = PROJECT_DIR / "data" / "output"
 
 RESULTS_PATH = DATA_DIR / "all_matches.csv"
-SCHEDULE_PATH = RAW_CURRENT_DIR / "currentschedule.csv"
 TRAINING_PATH = DATA_DIR / "training_model.csv"
 ENCODER_PATH = DATA_DIR / "team_encoder.joblib"
 
-OUTPUT_DIR = PROJECT_DIR / "data" / "output"
+SCHEDULE_PATH = RAW_CURRENT_DIR / "currentschedule.csv"
 OUTPUT_PATH = OUTPUT_DIR / "predictions.csv"
 
 
+# Feature configuration
 STATS = [
     "GoalsScored",
     "GoalsConceded",
@@ -32,44 +35,89 @@ STATS = [
     "Points"
 ]
 
+SEASON_VENUE_STATS = [
+    "Points",
+    "GoalsScored",
+    "GoalsConceded"
+]
 
+SHORT_ROLLING_WINDOW = 5
+LONG_ROLLING_WINDOW = 10
+
+
+# League configuration
+SEASON_START_MONTH = 8
+
+POINTS_FOR_WIN = 3
+POINTS_FOR_DRAW = 1
+POINTS_FOR_LOSS = 0
+
+# Convert match results into points from each team's perspective.
+HOME_POINTS = {
+    "H": POINTS_FOR_WIN,
+    "D": POINTS_FOR_DRAW,
+    "A": POINTS_FOR_LOSS
+}
+
+AWAY_POINTS = {
+    "A": POINTS_FOR_WIN,
+    "D": POINTS_FOR_DRAW,
+    "H": POINTS_FOR_LOSS
+}
+
+# Model class indices correspond to home win, draw, and away win.
+RESULT_LABELS = ["H", "D", "A"]
+
+
+# Model configuration
+MODEL_PARAMETERS = {
+    "n_estimators": 100,
+    "learning_rate": 0.05,
+    "max_depth": 2,
+    "random_state": 42,
+    "objective": "multi:softprob",
+    "num_class": 3,
+    "eval_metric": "mlogloss"
+}
+
+
+# Map alternative team names to the official names used in historical results.
 TEAM_ALIASES = {
+    "AFC Bournemouth": "Bournemouth",
+    "Birmingham City": "Birmingham",
+    "Blackburn Rovers": "Blackburn",
+    "Bolton Wanderers": "Bolton",
     "Brighton & Hove Albion": "Brighton",
     "Brighton and Hove Albion": "Brighton",
-    "Coventry City": "Coventry",
-    "Tottenham Hotspur": "Tottenham",
-    "Manchester United": "Man United",
-    "Manchester City": "Man City",
-    "Newcastle United": "Newcastle",
-    "West Ham United": "West Ham",
-    "Nottingham Forest": "Nott'm Forest",
-    "Sheffield United": "Sheff Utd",
-    "Sheffield Wednesday": "Sheff Wed",
-    "Leicester City": "Leicester",
-    "Norwich City": "Norwich",
     "Cardiff City": "Cardiff",
+    "Coventry City": "Coventry",
+    "Derby County": "Derby",
     "Huddersfield Town": "Huddersfield",
+    "Hull City": "Hull",
     "Ipswich Town": "Ipswich",
+    "Leeds United": "Leeds",
+    "Leicester City": "Leicester",
+    "Luton Town": "Luton",
+    "Man Utd": "Man United",
+    "Manchester City": "Man City",
+    "Manchester United": "Man United",
+    "Newcastle Utd": "Newcastle",
+    "Newcastle United": "Newcastle",
+    "Norwich City": "Norwich",
+    "Nottingham Forest": "Nott'm Forest",
+    "Nottm Forest": "Nott'm Forest",
     "Queens Park Rangers": "QPR",
+    "Sheffield United": "Sheff Utd",
+    "Sheffield Utd": "Sheff Utd",
+    "Sheffield Wednesday": "Sheff Wed",
     "Stoke City": "Stoke",
     "Swansea City": "Swansea",
-    "Hull City": "Hull",
-    "West Bromwich Albion": "West Brom",
+    "Tottenham Hotspur": "Tottenham",
     "West Bromwich": "West Brom",
-    "Blackburn Rovers": "Blackburn",
-    "Birmingham City": "Birmingham",
-    "Bolton Wanderers": "Bolton",
+    "West Bromwich Albion": "West Brom",
+    "West Ham United": "West Ham",
     "Wigan Athletic": "Wigan",
-    "Wolverhampton Wanderers": "Wolves",
-    "Luton Town": "Luton",
-    "Derby County": "Derby",
-    "Leeds United": "Leeds",
-    "AFC Bournemouth": "Bournemouth",
-    "Newcastle Utd": "Newcastle",
-    "Man Utd": "Man United",
-    "Man City": "Man City",
-    "Nottm Forest": "Nott'm Forest",
-    "Sheffield Utd": "Sheff Utd"
+    "Wolverhampton Wanderers": "Wolves"
 }
 
 
@@ -78,6 +126,7 @@ def run_script(script_name):
 
     script_path = PROJECT_DIR / "src" / script_name
 
+    # Use the current Python environment and stop if the script fails.
     subprocess.run(
         [sys.executable, str(script_path)],
         cwd=PROJECT_DIR,
@@ -86,8 +135,9 @@ def run_script(script_name):
 
 
 def refresh_data():
-    """Rebuild the combined data, features, and training dataset."""
+    """Rebuild match data, features, and the training dataset."""
 
+    # Run data preparation scripts in dependency order.
     print("\nRefreshing match data...")
     run_script("combine_data.py")
 
@@ -99,27 +149,28 @@ def refresh_data():
 
 
 def normalize_name(name):
-    """Standardize a team name for comparison."""
+    """Standardize a team name by removing punctuation and capitalization."""
 
+    # Remove non-alphanumeric characters to make name comparisons consistent.
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
 
 def normalize_team_name(team, known_teams):
-    """Match a schedule team to its historical results name."""
+    """Match a schedule team name to its historical results name."""
 
     team = str(team).strip()
 
-    # Check for an exact match.
+    # Check whether the name already matches the historical data.
     if team in known_teams:
         return team
 
-    # Check the alias dictionary.
+    # Check for a known alternative name.
     alias = TEAM_ALIASES.get(team)
 
     if alias in known_teams:
         return alias
 
-    # Check for a match ignoring punctuation and capitalization.
+    # Fall back to matching names without punctuation or capitalization.
     normalized_team = normalize_name(team)
 
     for known_team in known_teams:
@@ -129,12 +180,20 @@ def normalize_team_name(team, known_teams):
     return None
 
 
+def get_season(date):
+    """Determine the Premier League season using its August start."""
+
+    # Matches before August belong to the season that started the previous year.
+    return date.year - (date.month < SEASON_START_MONTH)
+
+
 def load_team_history():
-    """Create a history of each team's previous matches."""
+    """Create a chronological match history for every team."""
 
     data = pd.read_csv(RESULTS_PATH)
     data["Date"] = pd.to_datetime(data["Date"])
 
+    # Convert each match into separate home and away team records.
     home = pd.DataFrame({
         "Date": data["Date"],
         "Team": data["HomeTeam"],
@@ -143,11 +202,7 @@ def load_team_history():
         "GoalsConceded": data["FTAG"],
         "Shots": data["HS"],
         "ShotsOnTarget": data["HST"],
-        "Points": data["FTR"].map({
-            "H": 3,
-            "D": 1,
-            "A": 0
-        })
+        "Points": data["FTR"].map(HOME_POINTS)
     })
 
     away = pd.DataFrame({
@@ -158,11 +213,7 @@ def load_team_history():
         "GoalsConceded": data["FTHG"],
         "Shots": data["AS"],
         "ShotsOnTarget": data["AST"],
-        "Points": data["FTR"].map({
-            "A": 3,
-            "D": 1,
-            "H": 0
-        })
+        "Points": data["FTR"].map(AWAY_POINTS)
     })
 
     history = pd.concat(
@@ -170,38 +221,34 @@ def load_team_history():
         ignore_index=True
     )
 
-    history["Season"] = (
-        history["Date"].dt.year
-        - (history["Date"].dt.month < 8)
-    )
+    # Assign each match to its Premier League season.
+    history["Season"] = history["Date"].apply(get_season)
 
-    history = history.sort_values(
+    # Keep each team's matches chronological for rolling averages.
+    return history.sort_values(
         ["Team", "Date"]
     ).reset_index(drop=True)
 
-    return history
-
 
 def load_unplayed_fixtures(history):
-    """Load the schedule and remove fixtures that have already been played."""
+    """Load upcoming fixtures and remove matches already completed."""
 
     schedule = pd.read_csv(SCHEDULE_PATH)
-
     schedule["date"] = pd.to_datetime(schedule["date"])
 
     known_teams = set(history["Team"].unique())
 
-    # Check every team name in the schedule.
+    # Identify schedule names that cannot be matched to historical teams.
     schedule_teams = (
         set(schedule["home_team"])
         | set(schedule["away_team"])
     )
 
-    unmatched_teams = []
-
-    for team in sorted(schedule_teams):
-        if normalize_team_name(team, known_teams) is None:
-            unmatched_teams.append(team)
+    unmatched_teams = [
+        team
+        for team in sorted(schedule_teams)
+        if normalize_team_name(team, known_teams) is None
+    ]
 
     if unmatched_teams:
         raise ValueError(
@@ -210,7 +257,7 @@ def load_unplayed_fixtures(history):
             + "\n\nUpdate TEAM_ALIASES to resolve these names."
         )
 
-    # Normalize all schedule team names.
+    # Standardize schedule names to match the historical dataset.
     schedule["home_team"] = schedule["home_team"].apply(
         lambda team: normalize_team_name(team, known_teams)
     )
@@ -219,26 +266,27 @@ def load_unplayed_fixtures(history):
         lambda team: normalize_team_name(team, known_teams)
     )
 
-    # Load completed matches.
     results = pd.read_csv(RESULTS_PATH)
     results["Date"] = pd.to_datetime(results["Date"])
 
-    completed = set(
-        zip(
-            results["Date"].dt.date,
-            results["HomeTeam"],
-            results["AwayTeam"]
-        )
-    )
+    # Match fixtures by season and teams so postponed matches are
+    # still recognized even when their scheduled dates have changed.
+    results["Season"] = results["Date"].apply(get_season)
+    schedule["Season"] = schedule["date"].apply(get_season)
 
-    # Create fixture identifiers.
+    completed = set(zip(
+        results["Season"],
+        results["HomeTeam"],
+        results["AwayTeam"]
+    ))
+
     schedule["fixture_key"] = list(zip(
-        schedule["date"].dt.date,
+        schedule["Season"],
         schedule["home_team"],
         schedule["away_team"]
     ))
 
-    # Remove completed fixtures.
+    # Keep only fixtures that do not have a corresponding result.
     fixtures = schedule[
         ~schedule["fixture_key"].isin(completed)
     ].copy()
@@ -261,7 +309,7 @@ def get_team_features(
     season,
     prefix
 ):
-    """Calculate a team's features using only previous matches."""
+    """Calculate team features using only matches before the fixture."""
 
     previous = history[
         (history["Team"] == team)
@@ -278,36 +326,26 @@ def get_team_features(
 
     features = {}
 
-    # Previous five-match and ten-match averages.
+    # Calculate recent form using the previous five and ten matches.
     for stat in STATS:
         features[f"{prefix}Avg{stat}"] = (
-            previous[stat].tail(5).mean()
+            previous[stat].tail(SHORT_ROLLING_WINDOW).mean()
         )
 
-        features[f"{prefix}Avg10{stat}"] = (
-            previous[stat].tail(10).mean()
+        features[f"{prefix}Avg{LONG_ROLLING_WINDOW}{stat}"] = (
+            previous[stat].tail(LONG_ROLLING_WINDOW).mean()
         )
 
-    # Current-season averages.
-    for stat in [
-        "Points",
-        "GoalsScored",
-        "GoalsConceded"
-    ]:
+    # Calculate averages using only matches from the current season.
+    for stat in SEASON_VENUE_STATS:
         features[f"{prefix}SeasonAvg{stat}"] = (
             current_season[stat].mean()
         )
 
-    features[f"{prefix}SeasonMatchesPlayed"] = (
-        len(current_season)
-    )
+    features[f"{prefix}SeasonMatchesPlayed"] = len(current_season)
 
-    # Venue-specific averages.
-    for stat in [
-        "Points",
-        "GoalsScored",
-        "GoalsConceded"
-    ]:
+    # Calculate historical performance at the fixture's venue.
+    for stat in SEASON_VENUE_STATS:
         features[f"{prefix}{venue}Avg{stat}"] = (
             venue_matches[stat].mean()
         )
@@ -316,17 +354,13 @@ def get_team_features(
 
 
 def build_fixture_features(fixtures, history):
-    """Build numerical features for upcoming fixtures."""
+    """Build numerical model features for every upcoming fixture."""
 
     rows = []
 
     for _, fixture in fixtures.iterrows():
         fixture_date = fixture["date"]
-
-        season = (
-            fixture_date.year
-            - (fixture_date.month < 8)
-        )
+        season = get_season(fixture_date)
 
         home_features = get_team_features(
             history,
@@ -351,7 +385,7 @@ def build_fixture_features(fixtures, history):
             **away_features
         }
 
-        # Comparative features.
+        # Compare recent home and away team performance.
         features["PointsDiff"] = (
             features["HomeAvgPoints"]
             - features["AwayAvgPoints"]
@@ -364,6 +398,7 @@ def build_fixture_features(fixtures, history):
 
         rows.append(features)
 
+    # Match the numerical features and their order to model training.
     return pd.DataFrame(rows).reindex(
         columns=FEATURE_COLUMNS
     ).fillna(0)
@@ -379,18 +414,9 @@ def train_fresh_model():
     )
 
     y_train = training_data["Target"]
-
     sample_weights = training_data["SampleWeight"]
 
-    model = XGBClassifier(
-        n_estimators=100,
-        learning_rate=0.05,
-        max_depth=2,
-        random_state=42,
-        objective="multi:softprob",
-        num_class=3,
-        eval_metric="mlogloss"
-    )
+    model = XGBClassifier(**MODEL_PARAMETERS)
 
     model.fit(
         X_train,
@@ -406,9 +432,8 @@ def train_fresh_model():
 
 
 def predict_fixtures():
-    """Run the complete prediction pipeline."""
+    """Run the complete data preparation, training, and prediction pipeline."""
 
-    # Refresh all data and retrain the encoder.
     refresh_data()
 
     print("\nLoading team history...")
@@ -425,7 +450,7 @@ def predict_fixtures():
         history
     )
 
-    # Load the encoder fitted during data preparation.
+    # Apply the same team encoding used during model preparation.
     encoder = joblib.load(ENCODER_PATH)
 
     X_teams = fixtures[
@@ -448,7 +473,7 @@ def predict_fixtures():
         columns=encoded_columns
     )
 
-    # Combine numerical and encoded features.
+    # Combine numerical statistics and encoded team identities.
     X = pd.concat(
         [
             X_numeric.reset_index(drop=True),
@@ -457,30 +482,39 @@ def predict_fixtures():
         axis=1
     )
 
-    # Train a fresh model using the latest results.
     model, training_columns = train_fresh_model()
 
-    # Ensure feature names and order match training.
-    X = X.reindex(
-        columns=training_columns,
-        fill_value=0
-    )
+    # Catch differences between prediction and training features.
+    missing_features = set(training_columns) - set(X.columns)
+    unexpected_features = set(X.columns) - set(training_columns)
 
-    if X.shape[1] != 96:
+    if missing_features or unexpected_features:
         raise ValueError(
-            f"Expected 96 features, but found {X.shape[1]}."
+            "Prediction features do not match training features.\n"
+            f"Missing features: {sorted(missing_features)}\n"
+            f"Unexpected features: {sorted(unexpected_features)}"
         )
+
+    # Match the exact feature order used during model training.
+    X = X.reindex(columns=training_columns)
 
     print("\nGenerating predictions...")
 
     probabilities = model.predict_proba(X)
 
+    if probabilities.shape[1] != len(RESULT_LABELS):
+        raise ValueError(
+            f"Expected {len(RESULT_LABELS)} prediction classes, "
+            f"but found {probabilities.shape[1]}."
+        )
+
     results = fixtures[
         ["date", "home_team", "away_team"]
     ].copy()
 
+    # Select the outcome with the highest predicted probability.
     results["predicted_result"] = [
-        ["H", "D", "A"][index]
+        RESULT_LABELS[index]
         for index in probabilities.argmax(axis=1)
     ]
 
@@ -494,7 +528,7 @@ def predict_fixtures():
         "away_team": "AwayTeam"
     })
 
-    # Save predictions.
+    # Create the output directory if it does not already exist.
     OUTPUT_DIR.mkdir(
         parents=True,
         exist_ok=True
